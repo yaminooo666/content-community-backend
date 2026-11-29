@@ -66,7 +66,10 @@ def post_page(
 
 
 @router.post("/categories",response_model=schemas.CategoryOut)
-def create_category(name:str,db:Session=Depends(get_db)):
+def create_category(name:str,
+    db:Session=Depends(get_db),
+    user: models.User = Depends(access)):
+    
     new_category=models.Category(name=name)
     db.add(new_category)
     db.commit()
@@ -137,6 +140,9 @@ def update_post(
     if current_user.id != post_to_update.owner_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="you don't have permission" )
 
+    original_title = post_to_update.title
+    original_content = post_to_update.content
+
     if update_data.title is not None:
         if update_data.title.strip():
             post_to_update.title=update_data.title.strip()
@@ -149,10 +155,17 @@ def update_post(
         else:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="cotent cannot be empty" )
 
-    if update_data.category_id is not None:
-        post_to_update.category_id=update_data.category_id
+    if "category_id" in update_data.model_fields_set:
+        category_id = update_data.category_id
+        if category_id is not None and db.get(models.Category, category_id) is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="category not exist",
+            )
+        post_to_update.category_id = category_id
 
-    post_to_update.ai_summary = generate_summary(post_to_update.title, post_to_update.content)
+    if post_to_update.title != original_title or post_to_update.content != original_content:
+        post_to_update.ai_summary = generate_summary(post_to_update.title, post_to_update.content)
 
     db.commit()
     db.refresh(post_to_update)

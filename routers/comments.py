@@ -19,7 +19,7 @@ def comment_post(
     post_id:int,
     new_comment:schemas.CommentCreate,
     db:Session=Depends(get_db),
-    user:User=Depends(access)
+    user:models.User=Depends(access)
 ):
 
     found_post=db.query(models.Post).filter(models.Post.id==post_id).first()
@@ -53,7 +53,7 @@ def get_comments(
     all_comments=(
         db.query(models.Comment)
         .options(joinedload(models.Comment.user))
-        .filter(models.Comment.post_id==post_id)
+        .filter(models.Comment.post_id==post_id,models.Comment.is_deleted == False)
         .order_by(models.Comment.created_at.asc())
         .all()
         )
