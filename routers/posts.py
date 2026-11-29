@@ -10,32 +10,50 @@ from sqlalchemy import or_,func,DateTime
 from datetime import datetime
 from google import genai
 from config import settings
-
-
-client = genai.Client(api_key=settings.gemini_api_key)
+from google.genai import types
+import logging
+from sqlalchemy.exc import SQLAlchemyError
 
 
 router = APIRouter(
     prefix="/posts",      
     tags=['Posts']        
 )
+logger = logging.getLogger(__name__)
 
 
-def generate_summary(title:str,content:str) ->str:
-    prompt = f"""请根据给定的标题和正文，生成一段 80 字以内的中文摘要。摘要必须简洁、准确，只概括原文已有信息，不要编造、扩展或加入评价。只返回摘要正文，不要加前缀或说明。
+def generate_summary(title:str,content:str) ->str | None:
+    if not settings.gemini_summary_enabled:
+        return None
 
-        标题：{title}
-        正文：{content}
-        """
+    api_key = (settings.gemini_api_key or "").strip()
+    if not api_key:
+        logger.warning("Gemini summary is enabled but the API key is missing")
+        return None
+
+    fallback = f"{title} {content}".strip()[:80] or None
+    prompt = (
+        "请根据标题和正文生成一段 80 字以内的中文摘要。"
+        "只概括原文信息，只返回摘要正文。\n\n"
+        f"标题：{title}\n正文：{content}"
+    )
+    http_options = types.HttpOptions(timeout=settings.gemini_timeout_ms)
 
     try:
-        response = client.models.generate_content(
-            model="gemini-3-flash-preview",
-            contents=prompt
-        )
-        return response.text.strip()
-    except Exception:
-        return f"{title} {content}".strip()[:80]
+        with genai.Client(api_key=api_key, http_options=http_options) as client:
+            response = client.models.generate_content(
+                model="gemini-3-flash-preview",
+                contents=prompt,
+            )
+        text = (response.text or "").strip()
+    except Exception as exc:
+        logger.warning("Gemini summary failed: %s", type(exc).__name__)
+        return fallback
+
+    if 1 <= len(text) <= 80:
+        return text
+
+    return fallback
 
 
 @router.post("/",response_model=schemas.PostOut)
@@ -52,14 +70,15 @@ def post_page(
                 category_id=post_context.category_id
                 )
 
-
-    db.add(current_post)
-    db.commit()
-    db.refresh(current_post)
-
+    
     current_post.ai_summary=generate_summary(current_post.title,current_post.content)
 
-    db.commit()
+    db.add(current_post)
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise
     db.refresh(current_post)
 
     return current_post
@@ -167,7 +186,12 @@ def update_post(
     if post_to_update.title != original_title or post_to_update.content != original_content:
         post_to_update.ai_summary = generate_summary(post_to_update.title, post_to_update.content)
 
-    db.commit()
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise
+
     db.refresh(post_to_update)
 
     return post_to_update
