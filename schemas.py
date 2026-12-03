@@ -1,12 +1,12 @@
-from pydantic import BaseModel,ConfigDict
+from pydantic import BaseModel,ConfigDict,Field,EmailStr
 from typing import Optional,Literal,List
 from datetime import datetime
 
 
 class CreateUser(BaseModel):
-    name:str
-    email:str
-    password:str
+    name:str = Field(min_length=1)
+    email: EmailStr = Field(max_length=120)
+    password:str = Field(min_length=1)
 
 class LoginUser(BaseModel):
     name:str

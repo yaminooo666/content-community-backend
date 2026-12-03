@@ -11,6 +11,7 @@ from security import (
 from database import get_db
 from fastapi.security import OAuth2PasswordRequestForm
 from jose import jwt
+from sqlalchemy import func
 
 
 router = APIRouter(  
@@ -28,6 +29,17 @@ def register(user_in:schemas.CreateUser,db:Session=Depends(get_db)):
 
     exist_email=db.query(models.User).filter(models.User.email == user_in.email).first()
     if exist_email is not None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="email already taken" )
+    
+    local_part , domain = user_in.email.rsplit("@",1)
+    prefix = f"{local_part}@"
+    email_column = models.User.email
+
+    legacy_match = db.query(models.User.id).filter(
+        func.substr(email_column, 1, len(prefix))==prefix,
+        func.lower(func.substr(email_column, len(prefix)+1))==domain
+    ).first()
+    if legacy_match is not None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="email already taken" )
 
     password=user_in.password

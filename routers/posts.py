@@ -64,9 +64,22 @@ def post_page(
 
     owner_id=current_user.id
 
+    title = post_context.title.strip()
+    content = post_context.content.strip()
+
+    if not title:
+        raise HTTPException(status_code=400, detail="title cannot be empty")
+    if not content:
+        raise HTTPException(status_code=400, detail="content cannot be empty")
+
+    category_id = post_context.category_id
+    if category_id is not None and db.get(models.Category, category_id) is None:
+        raise HTTPException(status_code=404, detail="category not exist")
+
+        
     current_post=models.Post(owner_id=owner_id,
-                title=post_context.title,
-                content=post_context.content,
+                title=title,
+                content=content,
                 category_id=post_context.category_id
                 )
 
@@ -172,7 +185,7 @@ def update_post(
         if update_data.content.strip():
             post_to_update.content=update_data.content.strip()
         else:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="cotent cannot be empty" )
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="content cannot be empty" )
 
     if "category_id" in update_data.model_fields_set:
         category_id = update_data.category_id
