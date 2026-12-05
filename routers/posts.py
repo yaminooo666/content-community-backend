@@ -116,19 +116,40 @@ def get_my_posts(current_user: models.User = Depends(access)):
     return current_user.posts
 
 
+def _posts_with_votes(db: Session):
+    vote_count = (
+        db.query(
+            models.Vote.post_id,
+            func.count(models.Vote.post_id).label("votes"),
+        )
+        .group_by(models.Vote.post_id)
+        .subquery()
+    )
+
+    return (
+        db.query(
+            models.Post,
+            func.coalesce(vote_count.c.votes,0).label("votes"),
+        )
+        .select_from(models.Post)
+        .outerjoin(vote_count,models.Post.id == vote_count.c.post_id)
+        .options(joinedload(models.Post.category))
+    )
+
+
+
+
 
 @router.get("/{post_id}",response_model=schemas.PostOutWithVotes)
 def get_post(
     post_id:int,
     db:Session=Depends(get_db)
 ):
-    current_post=(
-        db.query(models.Post,func.count(models.Vote.post_id).label("votes"))
-        .outerjoin(models.Vote,models.Post.id==models.Vote.post_id)
-        .options(joinedload(models.Post.category))
-        .filter(models.Post.id==post_id)
-        .group_by(models.Post.id)
-        .first())
+    current_post = (
+        _posts_with_votes(db)
+        .filter(models.Post.id == post_id)
+        .first()
+    )
 
     if current_post is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="post not exist" )
@@ -228,13 +249,10 @@ def get_posts(
     if skip<0:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="skip cannot be negative" )
 
-    query=db.query(models.Post,func.count(models.Vote.post_id).label("votes")
-        ).select_from(models.Post
-        ).options(joinedload(models.Post.category)
-        ).join(models.User
-        ).outerjoin(models.Vote, models.Vote.post_id == models.Post.id
-        ).group_by(models.Post.id)
-
+    query = _posts_with_votes(db).join(
+        models.User,
+        models.Post.owner_id == models.User.id,
+    )
     if search:
         query=query.filter(or_(models.Post.title.icontains(search),models.Post.content.icontains(search)))
 
