@@ -1,6 +1,6 @@
 # 内容社区后端升级任务清单
 
-本清单依据已确认的升级方案。任务 1 至 3 均已通过开发验收。按当前顺序，下一项是建立 Alembic 迁移并打通 PostgreSQL 空库，尚未开始。
+本清单依据已确认的升级方案。任务 1 至 3 均已通过开发验收。任务 4 正在完成，第一步的数据库连接和第二步的 Alembic 独立迁移均已通过验收。下一步是处理 PostgreSQL 帖子点赞聚合的兼容问题，并完成业务接口和数据库约束行为验收。
 
 ## 状态更新规则
 
@@ -28,7 +28,9 @@
 | 1.3 | 实施软删除过滤和首组评论测试 | 已完成 | 1.1、1.2 | [评论查询](routers/comments.py#L53) 按帖子和 is_deleted=False 过滤。[评论 API 测试](tests/test_comments.py) 验证匿名列表不再含被删评论及原文、正常评论顺序保持、独立会话可查到标记为已删除的记录，以及非作者 403、帖子不存在 404、重复删除 400。旧代码返回 [30, 20, 10]，在期望 [30, 10] 的断言失败；修复后 2026-11-29 复跑为 4 passed。使用临时 SQLite 和只挂载评论路由的测试应用，未连接原数据库或调用 Gemini。 |
 | 2 | 收紧 Gemini 摘要调用边界 | 已完成 | 1；可与 3 对调 | [配置](config.py#L5) 默认关闭摘要，密钥可选，HTTP 超时可配置。[摘要与写入逻辑](routers/posts.py#L25) 按需创建并关闭客户端，空白、超长或调用异常时使用本地兜底，发帖仅提交一次，只改分类保留摘要。旧实现基线为 9 failed、5 passed。2026-11-29 使用 Gemini 替身和临时 SQLite，在两种执行顺序下均为 18 passed，含任务 2 的 14 项和评论回归的 4 项。真实 Gemini 时延和数据库提交故障未实测。公开部署前仍需明确允许向外部服务发送的帖子范围；本次未调用真实 Gemini。 |
 | 3 | 对齐输入校验和写入契约 | 已完成 | 1、原报告 04；可与 2 对调 | [帖子测试](tests/test_post_validation.py) 验证创建和编辑的空白校验与文本清理，以及发帖省略分类、传 null、传有效或不存在的分类 ID 时的行为。[注册测试](tests/test_registration_validation.py) 验证邮箱格式、120 字符上限以及旧邮箱的 ASCII 域名大小写查重。无效请求返回约定的 400、404 或字段级 422，且不写库；无效帖子也不触发摘要。原基线为 8 failed、9 passed。2026-12-03，旧邮箱修复的 6 项独立复跑全通过，任务 3 合计 23 项，全套回归 41 passed。使用临时 SQLite 和 Gemini 替身；原 venv 安装邮箱依赖后 pip check 通过。 |
-| 4 | 建立 Alembic 迁移并打通 PostgreSQL 空库 | 未完成 | 1、3；用 2 的摘要隔离或现有替身完成集成测试 | 保留同步 SQLAlchemy，按方言配置引擎，由独立 Alembic 步骤迁移空库。验证注册、发帖、评论、点赞、删帖级联、零票与多票查询及筛选分页。检查 SQLite 外键和 PostgreSQL 聚合 SQL 的方言差异。 |
+| 4 | 建立 Alembic 迁移并打通 PostgreSQL 空库 | 正在完成 | 1、3；用 2 的摘要隔离或现有替身完成集成测试 | 第一步的同步引擎连接和第二步的独立 Alembic 迁移、启动验收已通过。剩余验收包括注册、发帖、评论、点赞、删帖级联、零票与多票查询及筛选分页，并检查 SQLite 外键和 PostgreSQL 聚合 SQL 的方言差异。 |
+| 4 第一步 | 配置数据库引擎并验证连接 | 已完成 | 任务 4 的依赖、独立 PostgreSQL 空库及临时 SQLite | 核对用户在普通 VS Code 终端的实测输出。两次探测均使用 ai-venv-task4 的 Python 3.14.3 和项目的 SessionLocal。PostgreSQL 驱动为 postgresql+psycopg，实际库名为 community_task4_test。SQLite 驱动为 sqlite+pysqlite。两次 SELECT 1 均返回 1，探测前后表列表均为 []，退出码均为 0。用户报告新环境的 Psycopg 导入、binary 实现、pip check 和现有回归通过。Codex 核对了源码、Git Diff 和新环境依赖元数据，连接实测以用户终端输出为依据。 |
+| 4 第二步 | 建立并验收独立的 Alembic 初始迁移 | 已完成 | 4 第一步、Alembic 1.20.1、独立 PostgreSQL 空库 | 用户在普通 VS Code 终端使用 ai-venv-task4 报告初始迁移、版本核对和表结构检查均通过。community_task4_test 从空库建立五张业务表和 alembic_version，初始版本为 20261204_initial_schema，关键约束与索引检查通过。移除应用自动建表后，临时 SQLite 导入 main 时保持空库，已迁移的 PostgreSQL 库经真实评论查询返回预期的帖子不存在 404。修正 Windows 测试命令的导入路径后，用户报告现有回归断言全部通过。Codex 复核源码、Git Diff 和测试覆盖，运行结果来自用户终端。 |
 | 4.1 | 有历史 SQLite 数据时演练迁移和回退 | 未完成 | 4；需要确认有应保留的历史数据 | 在备份副本检查孤儿关联、空值和超长字段，按依赖顺序导入并校准保留 ID 的序列。核对行数和关联，明确切换窗口及回退方式。若没有需保留的数据，记录依据与空库验收结果。 |
 | 5 | 处理注册与点赞的并发写入冲突 | 未完成 | 4 的 PostgreSQL 空库和已生效约束 | 两个独立会话并发写入时，数据库保持唯一性；冲突返回约定业务响应，事务正确回滚，测试核对最终记录数。 |
 | 6 | 完成 Linux、Docker 和最小 CI 交付 | 未完成 | 1、1.2、4、5；涉及历史数据正式切换时依赖 4.1 | 分别验证干净环境的生产安装和开发安装，开发环境可执行 pip check 和回归测试。在 Linux 用 Docker 验证数据库就绪、一次性迁移、API 启动、重启持久化和健康检查；CI 可运行回归。按实际结构更新 README，已跟踪的 pyc 如需清理单独处理。 |
@@ -58,6 +60,8 @@
 | 1.3 | 在公开列表隐藏软删除评论，新增评论测试 | 在帖子 ID 条件上叠加 is_deleted=False；用相同断言先复现旧列表泄露，再验证过滤、存储标记、排序、权限与错误响应。 | [评论列表](routers/comments.py#L43) 和 [API 测试](tests/test_comments.py)。数据库保留原评论和软删除标记。 |
 | 2 | 隔离 Gemini 摘要调用，统一失败处理和帖子提交 | 摘要默认关闭，密钥可选，超时可配置。客户端按需创建，并在 with 块中调用。空白、超长或异常结果使用最多 80 字符的本地预览；发帖一次提交。使用 Gemini 替身验证调用和兜底。 | [摘要配置](config.py#L5)、[摘要及帖子写入](routers/posts.py#L25)、[摘要测试](tests/test_summaries.py)和[帖子 API 测试](tests/test_post_summary_api.py)。公开部署的外部数据发送范围仍需确认。 |
 | 3 | 对齐发帖及编辑输入规则，补齐注册邮箱校验和旧数据查重 | POST 和 PATCH 统一处理首尾空白，拒绝空白字段；POST 仅在提交非空分类 ID 时查分类。注册模型用 EmailStr 和 120 字符上限，生产清单启用 pydantic[email]。邮箱先精确查重，再兼容匹配旧记录中大小写不同的 ASCII 域名；保留 @ 前的大小写，命中时在哈希和写库前返回 400。 | [发帖和编辑](routers/posts.py)、[注册](routers/auth.py#L24)、[请求模型](schemas.py#L6)、[运行依赖](requirements.txt#L4)、[帖子校验测试](tests/test_post_validation.py)和[注册校验测试](tests/test_registration_validation.py)。登录仍按用户名查询；此次兼容查询不迁移旧邮箱，也不处理并发冲突。 |
+| 4 第一步 | 按数据库类型配置同步引擎，新增 PostgreSQL 驱动 | [database.py](database.py#L8) 用 make_url() 和 get_backend_name() 识别数据库类型，仅向 SQLite 传入 check_same_thread=False。两种数据库均使用现有 SessionLocal 和 get_db()。[requirements.txt](requirements.txt#L11) 新增 psycopg[binary]==3.3.9，[开发依赖清单](requirements-dev.txt#L1) 通过引用继承。 | 影响注册、帖子、评论、点赞和认证等功能取得数据库连接的方式，以及运行和开发环境的依赖安装。验收使用独立空库和临时 SQLite，范围为连接层。 |
+| 4 第二步 | 新增 Alembic 迁移配置和初始版本，从应用入口移除自动建表 | [运行依赖](requirements.txt#L12) 新增 alembic==1.20.1。[alembic.ini](alembic.ini#L8) 定位迁移目录和项目模块，[env.py](alembic/env.py#L5) 复用项目引擎和模型元数据。新增[迁移模板](alembic/script.py.mako)及[说明](alembic/README)。[初始版本](alembic/versions/20261204_initial_schema.py#L12) 创建五张业务表及其约束和索引。[main.py](main.py#L1) 移除 create_all 及其专用导入。 | 影响部署时的数据库初始化和应用启动顺序。独立测试库新增业务表及版本记录，应用在迁移后启动。验收覆盖迁移、启动和现有回归。 |
 
 ### 待实施的改动
 
@@ -65,7 +69,7 @@
 
 | 编号 | 计划修改内容 | 计划修改方法 | 预计影响范围 |
 | --- | --- | --- | --- |
-| 4 | 引入 Alembic，验证 PostgreSQL 空库 | 按数据库方言配置连接，独立运行版本化迁移，并在空库检查约束、级联删除、点赞聚合和筛选分页。 | 数据库连接、应用启动、迁移与依赖清单、相关接口和数据库集成测试。 |
+| 4（剩余） | 处理点赞聚合的 PostgreSQL 兼容问题并完成业务验收 | 在已迁移的独立测试库复现[帖子详情](routers/posts.py#L125)与[帖子列表](routers/posts.py#L231)的聚合问题，再验证零票、多票、搜索、作者筛选和分页。在同一验收阶段验证注册、发帖、评论、点赞、删帖级联与数据库约束，并检查 SQLite 外键和 PostgreSQL 聚合 SQL 的方言差异。 | 帖子查询、相关业务接口和数据库集成测试。 |
 | 4.1 | 有需保留的历史 SQLite 数据时演练迁移 | 在备份副本上检查孤儿关联、空值、超长字段和邮箱规范化冲突；按依赖顺序导入并校准序列，核对数据后演练回退。 | 历史 SQLite 副本、目标 PostgreSQL 数据、切换和回退流程。记录是否存在需要迁移的数据。 |
 | 5 | 稳定注册和点赞的并发写入结果 | 以数据库唯一约束为最终判断，将已知冲突转换成业务响应并回滚。使用两个独立会话复现和验证。 | 注册、点赞的事务边界、冲突响应和 PostgreSQL 并发测试。 |
 | 6 | 提供 Linux、Docker 和最小 CI 交付 | 在干净环境检查两份依赖清单，通过容器验证数据库就绪、单独迁移、API 启动、重启和健康检查，让 CI 运行回归测试。 | 构建与部署配置、数据库初始化和持久化、CI 及运行说明。 |
