@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 import models, schemas
-from database import get_db
+from database import get_db, unique_constraint_name
 from security import access
+from sqlalchemy.exc import IntegrityError
 
 router=APIRouter(
     prefix="/vote",
@@ -34,8 +35,18 @@ def post_vote(
         else:
             vote_post=models.Vote(post_id=to_vote.post_id,user_id=user.id)
             db.add(vote_post)
-            db.commit()
-            return {"message":"like successful!", "post_id":vote_post.post_id}
+            try:
+                db.commit()
+            except IntegrityError as error:
+                db.rollback()
+                if unique_constraint_name(error) != "votes_pkey":
+                    raise
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="cannot like twice",
+                ) from error
+
+            return {"message": "like successful!", "post_id": vote_post.post_id}
 
     else:
         if vote_post is None:

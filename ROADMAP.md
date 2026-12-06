@@ -1,6 +1,6 @@
 # 内容社区后端升级任务清单
 
-本清单依据已确认的升级方案。任务 1 至 4 均已通过开发验收。已确认历史 SQLite 中的记录均为无需保留的测试数据，本次不触发任务 4.1。下一步是任务 5，处理注册与点赞的并发写入冲突。
+本清单依据已确认的升级方案。任务 1 至 5 均已通过开发验收。已确认历史 SQLite 中的记录均为无需保留的测试数据，本次不触发任务 4.1。下一步是任务 6，完成 Linux、Docker 和最小 CI 交付。
 
 ## 状态更新规则
 
@@ -34,7 +34,7 @@
 | 4 第二步 | 建立并验收独立的 Alembic 初始迁移 | 已完成 | 4 第一步、Alembic 1.20.1、独立 PostgreSQL 空库 | 用户在普通 VS Code 终端使用 ai-venv-task4 报告初始迁移、版本核对和表结构检查均通过。community_task4_test 从空库建立五张业务表和 alembic_version，初始版本为 20261204_initial_schema，关键约束与索引检查通过。移除应用自动建表后，临时 SQLite 导入 main 时保持空库，已迁移的 PostgreSQL 库经真实评论查询返回预期的帖子不存在 404。修正 Windows 测试命令的导入路径后，用户报告现有回归断言全部通过。Codex 复核源码、Git Diff 和测试覆盖，运行结果来自用户终端。 |
 | 4 第三步 | 修复 PostgreSQL 点赞聚合并完成业务验收 | 已完成 | 4 第一步、4 第二步；通过任务 2 的摘要开关隔离外部调用 | 用户提供的完整终端日志显示，独立库 community_task4_business_test 迁移到 20261204_initial_schema。修复前，详情 /posts/2 与列表 /posts/ 均复现 PostgreSQL 分组错误 42803。修复后，PostgreSQL 和临时 SQLite 均通过零票与两票、分类、搜索、作者筛选和分页总数检查。PostgreSQL 真实路由通过注册、登录、发帖、评论、点赞和删帖，独立会话确认删帖后剩余评论与点赞均为 0。SQLite 实测 PRAGMA foreign_keys 为 0，删帖后保留 1 条评论和 2 条点赞，记录为两种数据库的实际差异。现有回归为 41 passed、113 warnings。Codex 对照源码、Git Diff、脚本断言与终端输出完成复核。专项脚本只删除用于级联验证的帖子，未安排统一清理测试库或其余合成数据。 |
 | 4.1 | 有需保留的 SQLite 历史数据时演练迁移和回退 | 不触发 | 4，且存在应保留的历史 SQLite 数据 | 用户提供的只读统计显示，旧库 test.db 含 3 个用户、1 个分类、3 篇帖子、2 条评论、0 条点赞，脚本报告无其他业务表，退出码为 0。用户确认这些记录均为无需迁移的测试数据。本次沿用任务 4 的 PostgreSQL 空库及初始迁移验收结果。若以后确认存在需保留的数据，再在备份副本检查孤儿关联、空值、超长字段和邮箱规范化冲突，按依赖顺序导入、校准序列、核对行数和关联，并演练切换与回退。 |
-| 5 | 处理注册与点赞的并发写入冲突 | 未完成 | 4 的 PostgreSQL 空库和已生效约束 | 两个独立会话并发写入时，数据库保持唯一性；冲突返回约定业务响应，事务正确回滚，测试核对最终记录数。 |
+| 5 | 处理注册与点赞的并发写入冲突 | 已完成 | 4 的 PostgreSQL 空库和已生效约束 | 两个独立会话并发写入时，数据库保持唯一性；冲突返回约定业务响应，事务正确回滚，测试核对最终记录数。已逐项核对源码、Git Diff 和断言。用户提供的 PostgreSQL 专项三项均为 `PASSED`，常规回归为 `41 passed, 3 skipped`。详见下方任务 5 的验收证据。 |
 | 6 | 完成 Linux、Docker 和最小 CI 交付 | 未完成 | 1、1.2、4、5；涉及历史数据正式切换时依赖 4.1 | 分别验证干净环境的生产安装和开发安装，开发环境可执行 pip check 和回归测试。在 Linux 用 Docker 验证数据库就绪、一次性迁移、API 启动、重启持久化和健康检查；CI 可运行回归。按实际结构更新 README，已跟踪的 pyc 如需清理单独处理。 |
 
 ## 延后处理的事项
@@ -48,7 +48,7 @@
 
 ## 各任务的修改内容、方法与影响范围
 
-已完成项记录实际改动及影响。待办项只记录已确认的计划，每项实施后再按实际改动与验收结果更新。
+已实施项记录实际改动及影响。待办项记录已确认的计划，每项实施后按实际改动与验收结果更新。
 
 ### 已完成的改动
 
@@ -65,6 +65,38 @@
 | 4 第一步 | 按数据库类型配置同步引擎，新增 PostgreSQL 驱动 | [database.py](database.py#L8) 用 make_url() 和 get_backend_name() 识别数据库类型，仅向 SQLite 传入 check_same_thread=False。两种数据库均使用现有 SessionLocal 和 get_db()。[requirements.txt](requirements.txt#L11) 新增 psycopg[binary]==3.3.9，[开发依赖清单](requirements-dev.txt#L1) 通过引用继承。 | 影响注册、帖子、评论、点赞和认证等功能取得数据库连接的方式，以及运行和开发环境的依赖安装。验收使用独立空库和临时 SQLite，范围为连接层。 |
 | 4 第二步 | 新增 Alembic 迁移配置和初始版本，从应用入口移除自动建表 | [运行依赖](requirements.txt#L12) 新增 alembic==1.20.1。[alembic.ini](alembic.ini#L8) 定位迁移目录和项目模块，[env.py](alembic/env.py#L5) 复用项目引擎和模型元数据。新增[迁移模板](alembic/script.py.mako)及[说明](alembic/README)。[初始版本](alembic/versions/20261204_initial_schema.py#L12) 创建五张业务表及其约束和索引。[main.py](main.py#L1) 移除 create_all 及其专用导入。 | 影响部署时的数据库初始化和应用启动顺序。独立测试库新增业务表及版本记录，应用在迁移后启动。验收覆盖迁移、启动和现有回归。 |
 | 4 第三步 | 修复帖子详情和列表的点赞聚合 | [共用查询](routers/posts.py#L119) 将计票限制在按 post_id 分组的点赞子查询中，外层左连接票数并用 COALESCE 补零，分类在外层加载。[详情](routers/posts.py#L143)和[列表](routers/posts.py#L236)复用该查询。 | 影响两个帖子读取接口的 SQL 和点赞数。搜索、作者筛选、分页总数和响应结构沿用现有实现。专项验收在独立 PostgreSQL 和临时 SQLite 上运行。 |
+| 5 | 处理注册和新增点赞的 PostgreSQL 唯一约束冲突，并添加并发专项测试 | [database.py](database.py#L34) 新增 `unique_constraint_name()`，读取 PostgreSQL `23505` 的约束名。[注册](routers/auth.py#L50) 和[新增点赞](routers/vote.py#L37) 捕获提交时的 `IntegrityError` 后先回滚。`users_name_key` 返回 `400 username already taken`，`users_email_key` 返回 `400 email already taken`，`votes_pkey` 返回 `409 cannot like twice`。其他完整性错误继续向上抛出。[专项测试](tests/test_write_conflicts_postgresql.py#L20) 覆盖这三种并发请求。 | 影响 `POST /auth/register` 和 `POST /vote/` 的新增点赞分支。沿用任务 4 的数据库约束和现有依赖。专项测试单独启用，检查不同的 PostgreSQL 连接、实际约束错误、响应与回滚状态，并通过独立会话确认最终恰好一条记录。测试在 `community_task5_test` 运行，关闭 Gemini，结束时按本次测试生成的用户清理数据。 |
+
+#### 任务 5 的测试命令与验收证据
+
+使用普通 VS Code PowerShell 和任务 4 的虚拟环境。专项运行前将 `DATABASE_URL` 设为本机独立 PostgreSQL 测试库 `community_task5_test` 的 `postgresql+psycopg` 连接。常规回归关闭专项开关并将 `DATABASE_URL` 切换到临时 SQLite。从回归切回专项时须同时恢复 PostgreSQL 连接并打开专项开关。
+
+```powershell
+$task5Repo = 'C:/Users/Lenovo/Desktop/ai'
+$task5Python = 'C:\Users\Lenovo\Desktop\ai-venv-task4\Scripts\python.exe'
+$task5PytestOptions = @(
+    '--rootdir', $task5Repo,
+    '--confcutdir', $task5Repo,
+    '-o', "pythonpath=$task5Repo",
+    '-p', 'no:cacheprovider',
+    '--disable-plugin-autoload'
+)
+
+$env:TASK5_RUN_POSTGRES_TESTS = '1'
+& $task5Python -B -I -m pytest @task5PytestOptions `
+    "$task5Repo/tests/test_write_conflicts_postgresql.py" -v
+"pytest exit code: $LASTEXITCODE"
+
+Remove-Item Env:TASK5_RUN_POSTGRES_TESTS -ErrorAction SilentlyContinue
+$env:DATABASE_URL = 'sqlite://'
+& $task5Python -B -I -m pytest @task5PytestOptions "$task5Repo/tests" -q
+"pytest exit code: $LASTEXITCODE"
+```
+
+- PostgreSQL 修复后实测。用户提供的普通 VS Code 终端输出中，`duplicate-username`、`duplicate-email`、`duplicate-vote` 三项均为 `PASSED`。对照[库名与约束检查](tests/test_write_conflicts_postgresql.py#L50)、[并发控制与回滚记录](tests/test_write_conflicts_postgresql.py#L77)和[最终断言](tests/test_write_conflicts_postgresql.py#L159)，每项均验证了两个独立 PostgreSQL 连接、实际 `23505` 和约束名、一个成功响应和一个约定的冲突响应、失败会话显式回滚、最终恰好一条记录。
+- 复现证据范围。用户报告旧代码的专项执行符合预期，旧版具体失败位置未见终端原文。另一次复跑因 `DATABASE_URL` 仍为 SQLite，三项在驱动检查处失败，没有进入并发写入。修复后的验收以切回 PostgreSQL 后的三项 `PASSED` 为依据。
+- 常规回归。用户提供终端结果 `41 passed, 3 skipped`。三项跳过源于专项开关已关闭，属于本次常规回归的预期行为。
+- Git 检查。原先 `auth.py`、`vote.py` 和 `database.py` 的空白问题已清理。复核 `git diff --check HEAD -- database.py routers/auth.py routers/vote.py alembic/versions/20261204_initial_schema.py` 返回 `0`。新测试文件内容已单独核对，目前仍为未跟踪文件。
 
 ### 待实施的改动
 
@@ -72,7 +104,6 @@
 
 | 编号 | 计划修改内容 | 计划修改方法 | 预计影响范围 |
 | --- | --- | --- | --- |
-| 5 | 稳定注册和点赞的并发写入结果 | 以数据库唯一约束为最终判断，将已知冲突转换成业务响应并回滚。使用两个独立会话复现和验证。 | 注册、点赞的事务边界、冲突响应和 PostgreSQL 并发测试。 |
 | 6 | 提供 Linux、Docker 和最小 CI 交付 | 在干净环境检查两份依赖清单，通过容器验证数据库就绪、单独迁移、API 启动、重启和健康检查，让 CI 运行回归测试。 | 构建与部署配置、数据库初始化和持久化、CI 及运行说明。 |
 | 7.1 | 证据支持时拆分摘要任务 | 将帖子和待处理任务放入同一事务，由 worker 执行，限制重试并校验内容版本。 | 发帖和编辑的摘要时序、任务状态和 worker 部署。 |
 | 7.2 | 按需引入 Redis 登录限流或热点缓存 | 先确认限流需求或实测缓存收益，再定义计数过期、缓存失效与 Redis 故障时的行为。 | 登录入口或选定的读接口、部署配置及相关测试。 |

@@ -3,6 +3,7 @@ from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from config import settings
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import IntegrityError
 
 
 SQLALCHEMY_DATABASE_URL = settings.database_url
@@ -29,3 +30,10 @@ def get_db():
 
     finally:
         db.close()
+
+def unique_constraint_name(error: IntegrityError) -> str | None:
+    if getattr(error.orig, "sqlstate", None) != "23505":
+        return None
+
+    diagnostics = getattr(error.orig, "diag", None)
+    return getattr(diagnostics, "constraint_name", None)

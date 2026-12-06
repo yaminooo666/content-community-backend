@@ -8,10 +8,11 @@ from security import (
     verify_password,
     create_access_token
 )
-from database import get_db
+from database import get_db, unique_constraint_name
 from fastapi.security import OAuth2PasswordRequestForm
 from jose import jwt
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 
 
 router = APIRouter(  
@@ -47,7 +48,21 @@ def register(user_in:schemas.CreateUser,db:Session=Depends(get_db)):
 
     user=models.User(name=user_in.name,email=user_in.email,hash_password=hashed_password)
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        detail = {
+            "users_name_key": "username already taken",
+            "users_email_key": "email already taken",
+        }.get(unique_constraint_name(error))
+        if detail is None:
+            raise
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=detail,
+        ) from error
+
     db.refresh(user)
 
     return {"message":f"success regist {user_in.name}"}
